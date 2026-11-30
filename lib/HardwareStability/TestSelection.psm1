@@ -45,18 +45,67 @@ function Get-HsSelectionEstimate {
     return [math]::Round($total,1)
 }
 
-function Read-HsInitialTestPlan {
-    param([int]$PhysicalCores=1)
+function Read-HsTestSelection {
+    param([object[]]$Options)
+
+    $interactive = $false
+    try {
+        if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+            $null = [Console]::KeyAvailable
+            $interactive = $true
+        }
+    } catch {
+        # Hosts without a real console use the numbered prompt below.
+    }
+
+    if ($interactive) {
+        $checked = [bool[]]::new($Options.Count)
+        $cursor = 0
+        $empty = $false
+        while ($true) {
+            Clear-Host
+            Write-Host 'Welche Komponenten sollen getestet werden?' -ForegroundColor Cyan
+            Write-Host 'Pfeiltasten: bewegen | Leertaste: markieren | Enter: weiter | Esc: abbrechen'
+            for ($i = 0; $i -lt $Options.Count; $i++) {
+                $box = if ($checked[$i]) { '[x]' } else { '[ ]' }
+                $marker = if ($i -eq $cursor) { '>' } else { ' ' }
+                Write-Host ("{0} {1} {2}" -f $marker, $box, $Options[$i].Label)
+            }
+            if ($empty) { Write-Host 'Bitte mindestens eine Komponente markieren.' -ForegroundColor Yellow }
+            $empty = $false
+            switch ([Console]::ReadKey($true).Key) {
+                UpArrow   { $cursor = ($cursor + $Options.Count - 1) % $Options.Count }
+                DownArrow { $cursor = ($cursor + 1) % $Options.Count }
+                Spacebar  { $checked[$cursor] = -not $checked[$cursor] }
+                Escape    { return }
+                Enter {
+                    $keys = @(for ($i = 0; $i -lt $Options.Count; $i++) {
+                        if ($checked[$i]) { $Options[$i].Key }
+                    })
+                    if ($keys.Count) { return $keys }
+                    $empty = $true
+                }
+            }
+        }
+    }
+
     Write-Host "`nWelche Komponenten sollen getestet werden?" -ForegroundColor Cyan
-    $options = @(Get-HsSelectableTests)
     for ($i=0; $i -lt $options.Count; $i++) { Write-Host ("  [{0}] {1}" -f ($i+1),$options[$i].Label) }
     Write-Host '  [A] Alle   [0] Abbrechen'
     $keys = @()
     while (-not $keys.Count) {
         $answer = Read-Host 'Nummern mit Komma, z.B. 1,4,5'
         try { $keys = @(ConvertTo-HsTestSelection -Answer $answer) } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow; continue }
-        if ($answer.Trim() -eq '0') { return $null }
+        if ($answer.Trim() -eq '0') { return }
     }
+    return $keys
+}
+
+function Read-HsInitialTestPlan {
+    param([int]$PhysicalCores=1)
+    $options = @(Get-HsSelectableTests)
+    $keys = @(Read-HsTestSelection -Options $options)
+    if (-not $keys.Count) { return $null }
     $minutes = Read-HsDurationMinutes -Title 'Dauer JE ausgewaehlter Komponente' -Choices @(5,15,30,60) -DefaultIndex 2 -MaxMinutes 600 -Hint 'Beim Kern-fuer-Kern-Test wird diese Zeit auf alle Kerne verteilt.'
     Write-Host "`nGeplanter Durchlauf:" -ForegroundColor Cyan
     foreach ($key in $keys) { Write-Host ("  {0}: {1} Minuten" -f (@($options | Where-Object Key -eq $key)[0].Label),$minutes) }
