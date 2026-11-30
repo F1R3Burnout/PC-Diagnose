@@ -57,6 +57,10 @@
 .PARAMETER NoDriverInstall
     Never installs or offers the PawnIO driver.
 
+.PARAMETER SelectTests
+    Choose components, duration per component, and confirm the total estimate.
+.PARAMETER ComponentMinutes
+    Custom minutes per component (0 = existing profile defaults).
 .PARAMETER MaxStageMinutes
     Caps every time-bound stage (and switches RAM to a time-bound run) for
     quick smoke checks. Results then only cover that shortened range.
@@ -81,6 +85,8 @@ param(
     [string]$RetestComponents = "",
     [double]$RetestMinutes = 0,
     [double]$MaxStageMinutes = 0,
+    [switch]$SelectTests,
+    [ValidateRange(0,600)][double]$ComponentMinutes = 0,
     [switch]$InstallPawnIO,
     [switch]$NoDriverInstall,
     [switch]$CoreCycle,
@@ -132,7 +138,7 @@ foreach ($module in @(
     "Common.psm1","ProcessRunner.psm1","ToolManager.psm1","Profiles.psm1",
     "Inventory.psm1","Telemetry.psm1","ThermalGuard.psm1","EventCorrelation.psm1",
     "CrashRecovery.psm1","CpuTests.psm1","MemoryTests.psm1","GpuTests.psm1",
-    "StorageTests.psm1","StorageSurface.psm1","StorageWriteVerify.psm1","StorageBackground.psm1","Reporting.psm1"
+    "StorageTests.psm1","StorageSurface.psm1","StorageWriteVerify.psm1","StorageBackground.psm1","Reporting.psm1","TestSelection.psm1"
 )) {
     Import-Module (Join-Path $ModuleRoot $module) -Force
 }
@@ -157,6 +163,29 @@ if ($CoreCycle -and $selectedComponents -notcontains "CoreCycle") { $selectedCom
 $coreCycleOnly = ($selectedComponents.Count -eq 1 -and $selectedComponents[0] -eq "CoreCycle")
 $script:HsPhysicalCores = 0
 try { $script:HsPhysicalCores = [int]((@(Get-CimInstance Win32_Processor -ErrorAction Stop) | Measure-Object -Property NumberOfCores -Sum).Sum) } catch {}
+
+$selectionMode = $ComponentMinutes -gt 0
+if (-not $DryRun -and (Test-HsInteractiveConsole -NoPrompt:$NoPrompt) -and
+    ($SelectTests -or (-not $PSBoundParameters.ContainsKey('Components') -and -not $Profile -and -not $CoreCycle))) {
+    $testPlan = Read-HsInitialTestPlan -PhysicalCores $script:HsPhysicalCores
+    if ($null -eq $testPlan) { Write-Host 'Abgebrochen - kein Test gestartet.'; exit 0 }
+    $selectedComponents = @($testPlan.Keys)
+    $ComponentMinutes = $testPlan.Minutes
+    $selectionMode = $true
+    $Profile = 'Standard'
+}
+if ($selectionMode -and -not $Profile) { $Profile = 'Standard' }
+if ($selectionMode) {
+    # Timed selection uses the single-stage aliases, not legacy compound keys.
+    $selectedComponents = @($selectedComponents | ForEach-Object {
+        if ($_ -eq 'GPU') { 'GPULoad' } elseif ($_ -eq 'VRAM') { 'VRAMMemory' } else { $_ }
+    } | Select-Object -Unique)
+    $allowedSelectionKeys = @(Get-HsSelectableTests | ForEach-Object { $_.Key })
+    foreach ($key in $selectedComponents) {
+        if ($key -notin $allowedSelectionKeys) { throw "Unknown timed component: $key" }
+    }
+}
+
 
 function Select-HsProfileInteractive {
     Write-Host ""
@@ -195,7 +224,7 @@ if (-not $Profile) {
 }
 
 # Core by core (single-core boost) can be switched on for every profile.
-if (-not $coreCycleOnly -and $selectedComponents -notcontains "CoreCycle" -and $selectedComponents -contains "CPU" -and
+if (-not $selectionMode -and -not $coreCycleOnly -and $selectedComponents -notcontains "CoreCycle" -and $selectedComponents -contains "CPU" -and
     -not $DryRun -and (Test-HsInteractiveConsole -NoPrompt:$NoPrompt)) {
     $perCoreMinutes = (Get-HsProfile -Name $Profile).CoreCycleMinutesPerCore
     Write-Host ""
@@ -219,8 +248,10 @@ function Set-HsProfileCap {
 }
 
 $profileConfig = Get-HsProfile -Name $Profile
+if ($selectionMode) { $profileConfig = New-HsSelectedTestProfile -BaseProfile $profileConfig -Minutes $ComponentMinutes -PhysicalCores $script:HsPhysicalCores }
 if ($MaxStageMinutes -gt 0) { $profileConfig = Set-HsProfileCap -ProfileConfig $profileConfig -Minutes $MaxStageMinutes }
 $profileLabel = "$Profile ($((Get-HsProfile -Name $Profile).DisplayName))"
+if ($selectionMode) { $profileLabel = "Eigene Auswahl ($ComponentMinutes Min. je Komponente)" }
 $thermalDefaults = Get-HsThermalDefaults
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -357,6 +388,7 @@ if ($DryRun) {
         Write-Host ("  {0,-7} ({1,-8}) ca. {2} min load stages + RAM/storage - {3}" -f $choice.Label, $choice.Name, [math]::Round($estimate), $choice.Summary)
     }
     Write-Host "Planned components: $($selectedComponents -join ', ')" -ForegroundColor Cyan
+    if ($selectionMode) { Write-Host "Custom duration: $ComponentMinutes minutes per component; approx. $(Get-HsSelectionEstimate -Keys $selectedComponents -Minutes $ComponentMinutes -PhysicalCores $script:HsPhysicalCores) minutes plus preparation/evaluation and storage extras." }
     Write-Host "Planned tools (resolved without downloading):" -ForegroundColor Cyan
     $cfg = Get-HsToolConfig -ConfigPath $ConfigPath
     foreach ($toolId in $cfg.tools.PSObject.Properties.Name) {
@@ -557,7 +589,7 @@ function Get-HsStagePlan {
     # what is left after that time is still to wait for.
     $storageAt = -1
     for ($i = 0; $i -lt $plan.Count; $i++) { if ($plan[$i].Stage -eq "STORAGE_SMART") { $storageAt = $i; break } }
-    if ($storageAt -ge 0) {
+    if ($storageAt -ge 0 -and -not ($StageProfile.PSObject.Properties["SequentialSelection"] -and $StageProfile.SequentialSelection)) {
         $before = 0.0
         $gpuBudget = 0.0
         for ($i = 0; $i -lt $storageAt; $i++) {
@@ -773,17 +805,18 @@ function Invoke-HsComponentStages {
     # self-test from the start, surface scan + write/verify from the first GPU
     # stage on. CPU, Cache and RAM keep the machine to themselves.
     $storageSelected = $keys -contains "Storage"
+    $sequentialSelection = $StageProfile.PSObject.Properties["SequentialSelection"] -and [bool]$StageProfile.SequentialSelection
     $parallelStartKey = @($keys | Where-Object { $_ -in @("GPU","VRAM","VRAMMemory","GPULoad") }) | Select-Object -First 1
     $script:HsSelfTestRun = $null
     $script:HsStorageBackground = $null
-    if ($storageSelected) { $script:HsSelfTestRun = Start-HsEarlySmartSelfTest -StageProfile $StageProfile }
+    if ($storageSelected -and -not $sequentialSelection) { $script:HsSelfTestRun = Start-HsEarlySmartSelfTest -StageProfile $StageProfile }
 
     try {
     foreach ($key in $keys) {
         $keyIndex++
         $script:HsOverallStatus = "Komponente $keyIndex von $($keys.Count)"
 
-        if ($storageSelected -and $key -eq $parallelStartKey -and -not $script:HsStorageBackground) {
+        if ($storageSelected -and -not $sequentialSelection -and $key -eq $parallelStartKey -and -not $script:HsStorageBackground) {
             Start-HsParallelStorageChecks -StageProfile $StageProfile -StageSuffix $StageSuffix -DuringGpu
         }
 

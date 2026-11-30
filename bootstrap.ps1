@@ -522,6 +522,7 @@ function Invoke-RemoteTool {
         if ($Profile) { $toolArgs.Profile = $Profile }
         # "corecycle" is the stability test with only its core-by-core stage.
         $toolArgs.Components = if ($toolInfo.id -eq "corecycle") { "CoreCycle" } else { $Components }
+        if ($toolInfo.id -eq "hardwarestability" -and -not $BootstrapArguments.ContainsKey("Components") -and -not $Profile -and -not $HsDryRun) { $toolArgs.SelectTests = $true }
         $toolArgs.SurfaceScanMaxBytes = $SurfaceScanMaxBytes
         if ($NoDownload) { $toolArgs.NoDownload = $true }
         if ($SkipTelemetry) { $toolArgs.SkipTelemetry = $true }

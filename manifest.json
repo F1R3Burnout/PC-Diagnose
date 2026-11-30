@@ -106,6 +106,7 @@
         "lib/HardwareStability/StorageWriteVerify.psm1",
         "lib/HardwareStability/StorageBackground.psm1",
         "lib/HardwareStability/Reporting.psm1",
+        "lib/HardwareStability/TestSelection.psm1",
         "lib/HardwareStability/Native/RawDiskReader.cs",
         "lib/HardwareStability/Native/D3D11ComputeVerifier.cs"
       ],
@@ -182,6 +183,7 @@
         "lib/HardwareStability/StorageWriteVerify.psm1",
         "lib/HardwareStability/StorageBackground.psm1",
         "lib/HardwareStability/Reporting.psm1",
+        "lib/HardwareStability/TestSelection.psm1",
         "lib/HardwareStability/Native/RawDiskReader.cs",
         "lib/HardwareStability/Native/D3D11ComputeVerifier.cs"
       ],

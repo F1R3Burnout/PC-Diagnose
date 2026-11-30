@@ -53,6 +53,22 @@ cd PC-Diagnose
 
 Die temporäre Skriptfreigabe nutzt `RemoteSigned` für den Prozess. Gruppenrichtlinien werden berücksichtigt. Die Hardwaretests erzeugen aktive Last und schreiben bei der Dateiprüfung temporäre Testdateien. Temperaturgrenzen können einen Lauf anhalten.
 
+## Hardwaretests gezielt auswaehlen
+
+Im Menue **Hardware-Stabilitaetstest** zuerst die Komponenten per Nummer waehlen
+(z.B. `1,4,5` fuer CPU, RAM und GPU). Danach 5, 15, 30, 60 oder eigene Minuten
+**je Komponente** festlegen. Vor dem ausdruecklichen Start zeigt das Tool die
+Gesamtschaetzung: drei Komponenten zu je 15 Minuten ergeben ca. 45 Minuten
+zuzueglich Vorbereitung und Auswertung. Beim Kern-fuer-Kern-Test wird die Zeit
+auf die Kerne verteilt. Bei Datentraegern begrenzt sie den Lesetest; SMART und
+Schreib-/Lesepruefung einer temporaeren Testdatei benoetigen weitere Zeit.
+Abbrechen ist vor dem Start mit `0` bzw. bei der Bestaetigung mit `N` moeglich.
+Temperaturgrenzen, fehlende Werkzeuge oder Fehler koennen Tests verkuerzen.
+
+Beim lokalen Checkout startet `Hardwaretests-starten.cmd` direkt diese Auswahl.
+Explizite `-Profile`-/`-Components`-Aufrufe bleiben verfuegbar;
+`-ComponentMinutes 15` am HardwareStability-Skript setzt die Dauer ohne Menue.
+
 ## Ergebnisse und Datenschutz
 
 Die Werkzeuge schreiben ihre Ergebnisse unter `C:\Temp`, beispielsweise `NetzwerkDiagnose`, `HDMIDiagnose`, `PCStability_<Computer>_<Zeit>` oder `PCStress_<Computer>_<Zeit>`. PCDiagLite erstellt HTML-Auswertungen, Quellenlisten und ein ZIP mit den gesammelten Daten.

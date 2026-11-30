@@ -45,6 +45,14 @@ jobs:
         shell: pwsh
         run: .\tests\PCDiagLite.RestartShutdown.Tests.ps1
 
+      - name: Component selection menu (Windows PowerShell 5.1, no load)
+        shell: powershell
+        run: .\tests\HardwareStability\Selection.Menu.Tests.ps1
+
+      - name: Component selection menu (PowerShell 7, no load)
+        shell: pwsh
+        run: .\tests\HardwareStability\Selection.Menu.Tests.ps1
+
       - name: Validate manifest JSON
         shell: pwsh
         run: |
