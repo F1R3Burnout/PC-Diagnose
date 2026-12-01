@@ -6,9 +6,10 @@ Import-Module (Join-Path $root 'lib/HardwareStability/TestSelection.psm1') -Forc
 function Assert($ok,$message) { if (-not $ok) { throw $message } }
 Assert ((@(ConvertTo-HsTestSelection '1,4,5,5') -join ',') -eq 'CPU,RAM,GPULoad') 'Selection/duplicate mapping'
 Assert ((@(ConvertTo-HsTestSelection '6') -join ',') -eq 'VRAMMemory') 'VRAM must not add GPU load'
-Assert (@(ConvertTo-HsTestSelection 'A').Count -eq 8) 'All components'
+Assert ((@(ConvertTo-HsTestSelection '9') -join ',') -eq 'CpuRam') 'CPU and RAM option'
+Assert (@(ConvertTo-HsTestSelection 'A').Count -eq 9) 'All components'
 Assert (@(ConvertTo-HsTestSelection '0').Count -eq 0) 'Cancel'
-foreach ($bad in @('', '1,9', '1,foo', '-1')) {
+foreach ($bad in @('', '1,10', '1,foo', '-1')) {
     $rejected=$false
     try { ConvertTo-HsTestSelection $bad | Out-Null } catch { $rejected=$true }
     Assert $rejected "Invalid selection accepted: $bad"
@@ -29,7 +30,7 @@ $m=Get-Module TestSelection
     function script:Read-HsDurationMinutes { return 30 }
     function script:Read-HsChoice { param($Prompt,$Allowed,$Default) $script:answers.Dequeue() }
     $script:answers=New-Object 'System.Collections.Generic.Queue[string]'
-    @('9','1,4','j') | ForEach-Object { $script:answers.Enqueue($_) }
+    @('10','1,4','j') | ForEach-Object { $script:answers.Enqueue($_) }
     $plan=Read-HsInitialTestPlan -PhysicalCores 8
     if (($plan.Keys -join ',') -ne 'CPU,RAM' -or $plan.EstimateMinutes -ne 60) { throw 'Confirmed menu plan incorrect' }
     $script:answers.Enqueue('0')
@@ -55,6 +56,8 @@ $inventory=[pscustomobject]@{ Cpus=@([pscustomobject]@{Cores=8}); PhysicalDisks=
 $stages=Get-HsStagePlan -Keys @('GPULoad','Storage') -StageProfile $custom
 Assert (@($stages | Where-Object Stage -eq 'GPU_LOAD_THERMAL')[0].Seconds -eq 900) 'GPU plan duration'
 Assert (@($stages | Where-Object Stage -eq 'STORAGE_SURFACE')[0].Seconds -eq 900) 'Sequential storage estimate must not subtract GPU time'
+$cpuRamStages = @(Get-HsStagePlan -Keys @('CpuRam') -StageProfile $custom)
+Assert ($cpuRamStages.Count -eq 1 -and $cpuRamStages[0].Stage -eq 'CPU_RAM_STABILITY' -and $cpuRamStages[0].Seconds -eq 900) 'CPU + RAM must plan only its own combined stage'
 $planJson=[pscustomobject]@{ ComponentMinutes=15; Components=@('CPU','RAM'); Profile='Standard' } | ConvertTo-Json
 $restored=$planJson | ConvertFrom-Json
 $restoredProfile=New-HsSelectedTestProfile (Get-HsProfile $restored.Profile) $restored.ComponentMinutes 8

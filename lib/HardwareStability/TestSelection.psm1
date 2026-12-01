@@ -10,6 +10,7 @@ function Get-HsSelectableTests {
         @{Key='VRAMMemory'; Label='Grafikspeicher (VRAM)'}
         @{Key='Storage'; Label='Datentraeger (Lesezeit plus SMART und Testdatei-Pruefung)'}
         @{Key='System'; Label='Gesamtsystem (CPU + RAM + GPU gleichzeitig)'}
+        @{Key='CpuRam'; Label='CPU + RAM gleichzeitig (ohne GPU-Last)'}
     ) | ForEach-Object { [pscustomobject]$_ }
 }
 
@@ -22,7 +23,7 @@ function ConvertTo-HsTestSelection {
     if (-not $tokens.Count) { throw 'Bitte mindestens eine Nummer waehlen.' }
     $keys = @()
     foreach ($token in $tokens) {
-        if ($token -notmatch '^[1-8]$') { throw "Ungueltige Auswahl: $token" }
+        if ($token -notmatch '^[1-9]$' -or [int]$token -gt $options.Count) { throw "Ungueltige Auswahl: $token" }
         $key = $options[[int]$token - 1].Key
         if ($keys -notcontains $key) { $keys += $key }
     }

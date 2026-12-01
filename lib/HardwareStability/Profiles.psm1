@@ -117,6 +117,7 @@ function Get-HsProfileEstimateMinutes {
     if ($Components -contains "CoreCycle") { $minutes += [math]::Max(1, $PhysicalCores) * $ProfileConfig.CoreCycleMinutesPerCore }
     if ($Components -contains "VRAM") { $minutes += $ProfileConfig.VramTestMinutes + $ProfileConfig.GpuLoadMinutes }
     if ($Components -contains "System") { $minutes += $ProfileConfig.SystemStabilityMinutes }
+    if ($Components -contains "CpuRam") { $minutes += $ProfileConfig.SystemStabilityMinutes }
     if ($Components -contains "RAM" -and $ProfileConfig.RamDurationMinutes -gt 0) { $minutes += $ProfileConfig.RamDurationMinutes }
     return $minutes
 }

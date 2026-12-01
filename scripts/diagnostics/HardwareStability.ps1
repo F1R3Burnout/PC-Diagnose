@@ -20,7 +20,7 @@
     not given and the console is interactive, the tool asks for it.
 
 .PARAMETER Components
-    Comma-separated subset to run: CPU,Cache,CoreCycle,RAM,GPU,VRAM,Storage,PCIe,System
+    Comma-separated subset to run: CPU,Cache,CoreCycle,RAM,GPU,VRAM,Storage,PCIe,System,CpuRam
     (CoreCycle = core-by-core single-core test, also offered at start).
 
 .PARAMETER CoreCycle
@@ -45,7 +45,7 @@
 
 .PARAMETER RetestComponents
     Non-interactive targeted retest after the main run, e.g. "Cache,RAM".
-    Keys: CPU, Cache, CoreCycle, RAM, GPU, VRAM, GPULoad, Storage, System.
+    Keys: CPU, Cache, CoreCycle, RAM, GPU, VRAM, GPULoad, Storage, System, CpuRam.
 
 .PARAMETER RetestMinutes
     Duration per component for -RetestComponents (default 10).
@@ -582,6 +582,7 @@ function Get-HsStagePlan {
             [void]$plan.Add([pscustomobject]@{ Stage = "STORAGE_WRITE_VERIFY"; Seconds = 5 + [double]$StageProfile.StorageWriteVerifyMB * 2 / 250; Unknown = "" })
         }
         if ($key -eq "PCIe") { [void]$plan.Add([pscustomobject]@{ Stage = "PCIE_WHEA"; Seconds = 5; Unknown = "" }) }
+        if ($key -eq "CpuRam") { [void]$plan.Add([pscustomobject]@{ Stage = "CPU_RAM_STABILITY"; Seconds = [double]$StageProfile.SystemStabilityMinutes * 60; Unknown = "" }) }
         if ($key -eq "System") { [void]$plan.Add([pscustomobject]@{ Stage = "SYSTEM_STABILITY"; Seconds = [double]$StageProfile.SystemStabilityMinutes * 60; Unknown = "" }) }
     }
 
@@ -781,7 +782,7 @@ function Invoke-HsComponentStages {
 
     .DESCRIPTION
         Component keys: CPU, Cache, RAM, GPU, VRAM (VRAM + GPU load, as in
-        -Components), Storage, PCIe, System, plus the retest-only keys
+        -Components), Storage, PCIe, System, CpuRam, plus the retest-only keys
         VRAMMemory (memtest_vulkan only) and GPULoad (sustained load only).
         The stage actions below read $StageProfile / $StageDirs /
         $StageSuffix through PowerShell's dynamic scoping (they are invoked
@@ -795,7 +796,7 @@ function Invoke-HsComponentStages {
         [string]$OverallActivity = "Hardware-Stabilitaetstest"
     )
 
-    $order = @("CPU","Cache","CoreCycle","RAM","GPU","VRAM","VRAMMemory","GPULoad","Storage","PCIe","System")
+    $order = @("CPU","Cache","CoreCycle","RAM","GPU","VRAM","VRAMMemory","GPULoad","Storage","PCIe","System","CpuRam")
     $keys = @($order | Where-Object { $ComponentKeys -contains $_ })
     $script:HsStagePlan = Get-HsStagePlan -Keys $keys -StageProfile $StageProfile
     $script:HsStagePlanIndex = -1
@@ -1098,8 +1099,12 @@ function Invoke-HsComponentStages {
             } | Out-Null
         }
 
-        if ($key -eq "System") {
-            Invoke-HsStageWrapper -StageName "SYSTEM_STABILITY" -Component "System Stability (CPU+GPU+RAM)$StageSuffix" -Action {
+        if ($key -in @("System","CpuRam")) {
+            $includeGpu = $key -eq "System"
+            $combinedStage = if ($includeGpu) { "SYSTEM_STABILITY" } else { "CPU_RAM_STABILITY" }
+            $combinedLabel = if ($includeGpu) { "CPU + GPU + RAM" } else { "CPU + RAM" }
+            $cpuLogFolder = if ($includeGpu) { "SystemStability" } else { "CpuRamStability" }
+            Invoke-HsStageWrapper -StageName $combinedStage -Component "System Stability ($combinedLabel)$StageSuffix" -Action {
                 param($stage)
                 $durationSeconds = [int][math]::Round([double]$StageProfile.SystemStabilityMinutes * 60)
 
@@ -1110,24 +1115,26 @@ function Invoke-HsComponentStages {
                 # Available RAM minus an extra 1.5 GB for Prime95 and the GPU job.
                 $systemRamTarget = Get-HsMaxRamPercent -ExtraReserveMB 1536 -MaxPercent ([int]$StageProfile.SystemStabilityRamPercent)
                 $systemRamPercent = [int]$systemRamTarget.Percent
-                $ramLoad = Start-HsRamBackgroundLoad -ConfigPath $ConfigPath -ToolCacheRoot $ToolCacheRoot -OutputDirectory $StageDirs.Ram `
+                $ramLoad = Start-HsRamBackgroundLoad -ConfigPath $ConfigPath -ToolCacheRoot $ToolCacheRoot -OutputDirectory $(if ($includeGpu) { $StageDirs.Ram } else { Join-Path $StageDirs.Ram "CpuRamStability" }) `
                     -PercentOfPhysicalRam $systemRamPercent -NoDownload:$NoDownload
                 $gpuJob = $null
                 $ramResult = $null
                 try {
-                    $gpuJob = Start-Job -ScriptBlock {
-                        param($moduleRoot, $seconds)
-                        Import-Module (Join-Path $moduleRoot "GpuTests.psm1") -Force
-                        Invoke-HsGpuLoadThermalValidation -DurationSeconds $seconds -Quiet
-                    } -ArgumentList $ModuleRoot, $durationSeconds
+                    if ($includeGpu) {
+                        $gpuJob = Start-Job -ScriptBlock {
+                            param($moduleRoot, $seconds)
+                            Import-Module (Join-Path $moduleRoot "GpuTests.psm1") -Force
+                            Invoke-HsGpuLoadThermalValidation -DurationSeconds $seconds -Quiet
+                        } -ArgumentList $ModuleRoot, $durationSeconds
+                    }
 
                     # Own output folder: the combined run reuses the CPU_COMPUTE workload
                     # and would otherwise overwrite the CPU Compute stage's log.
                     $cpuResult = Invoke-HsCpuTortureTest -StageName "CPU_COMPUTE" -ConfigPath $ConfigPath -ToolCacheRoot $ToolCacheRoot `
-                        -OutputDirectory (Join-Path $StageDirs.Cpu "SystemStability") -DurationMinutes $StageProfile.SystemStabilityMinutes `
+                        -OutputDirectory (Join-Path $StageDirs.Cpu $cpuLogFolder) -DurationMinutes $StageProfile.SystemStabilityMinutes `
                         -LogicalProcessors ([int]$cpuInfo.LogicalProcessors) -PhysicalCores ([int]$cpuInfo.Cores) `
-                        -NoDownload:$NoDownload -CancelCheck { Test-HsThermalAbortOrCancel -StageName "SYSTEM_STABILITY" } `
-                        -ProgressLabel "Systemtest CPU + GPU + RAM$StageSuffix"
+                        -NoDownload:$NoDownload -CancelCheck { Test-HsThermalAbortOrCancel -StageName $combinedStage } `
+                        -ProgressLabel "Systemtest $combinedLabel$StageSuffix"
                 } finally {
                     $ramResult = Complete-HsRamBackgroundLoad -Load $ramLoad
                     # A thermal abort or Ctrl+C ends the CPU part early: the GPU
@@ -1136,6 +1143,18 @@ function Invoke-HsComponentStages {
                         Stop-Job -Job $gpuJob -ErrorAction SilentlyContinue
                     }
                 }
+                if (-not $includeGpu) {
+                    $stage.Coverage = "CPU: $($cpuResult.Workers) worker(s); RAM: $systemRamPercent% continuous, $($ramResult.Passes) complete pass(es)"
+                    $statuses = @($cpuResult.Status, $ramResult.Status)
+                    $status = if ($statuses -contains "FAIL") { "FAIL" }
+                        elseif ($statuses -contains "INTERRUPTED") { "INTERRUPTED" }
+                        elseif ($cpuResult.Status -eq "PASS" -and $ramResult.Status -eq "PASS") { "PASS" }
+                        elseif (@($statuses | Where-Object { $_ -notin @("SKIPPED","UNSUPPORTED") }).Count -eq 0) { "SKIPPED" }
+                        else { "BLOCKED" }
+                    Complete-HsStage $stage -Status $status -Assessment "Concurrent CPU and RAM test. CPU: $($cpuResult.Status) $($cpuResult.Reason) RAM: $($ramResult.Status) $($ramResult.Reason)"
+                    return
+                }
+
                 $gpuResult = $null
                 $gpuJobError = ""
                 $gpuJobEnded = $null
@@ -1229,6 +1248,7 @@ function Get-HsRetestKeysForStage {
         "STORAGE_SURFACE"        { return @("Storage") }
         "STORAGE_WRITE_VERIFY"   { return @("Storage") }
         "SYSTEM_STABILITY"       { return @("System") }
+        "CPU_RAM_STABILITY"      { return @("CpuRam") }
         # PCIE_WHEA reads past event log entries; running it again tests nothing new.
         default                  { return @() }
     }
