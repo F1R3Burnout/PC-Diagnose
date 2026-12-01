@@ -465,7 +465,9 @@ if (-not $SkipTelemetry) {
 
 # Idle baseline (spec section 25)
 $idleRows = Get-HsTelemetrySampleForStage -StageName "IDLE_BASELINE"
-$idleRows | Export-Csv -Path (Join-Path $Dirs.Telemetry "IdleBaseline.csv") -NoTypeInformation -Encoding UTF8 -ErrorAction SilentlyContinue
+$csvTypeOptions = @{}
+if ($PSVersionTable.PSVersion.Major -lt 6) { $csvTypeOptions.NoTypeInformation = $true }
+$idleRows | Export-Csv -Path (Join-Path $Dirs.Telemetry "IdleBaseline.csv") @csvTypeOptions -Encoding UTF8 -ErrorAction SilentlyContinue
 $idleState = if ($idleRows.Count -gt 0) { Test-HsThermalState -Rows $idleRows -Thresholds $thermalDefaults } else { [pscustomobject]@{ State = "OK" } }
 if ($idleState.State -eq "ABORT") {
     Write-Progress2 "Idle baseline already at a critical temperature ($($idleState.Reason)) - skipping active load stages." "Red"

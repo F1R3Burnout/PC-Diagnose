@@ -192,7 +192,9 @@ function New-HsSummaryText {
 function Export-HsStagesCsv {
     param([Parameter(Mandatory=$true)][object[]]$Stages, [Parameter(Mandatory=$true)][string]$Path)
     $rows = $Stages | Select-Object StageName, Component, Started, Ended, Duration, Tool, ToolVersion, ExitCode, Status, ErrorCount, WarningCount, Coverage, PeakTemperature, SystemReset, Assessment
-    $rows | Export-Csv -Path $Path -NoTypeInformation -Encoding UTF8
+    $csvTypeOptions = @{}
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $csvTypeOptions.NoTypeInformation = $true }
+    $rows | Export-Csv -Path $Path @csvTypeOptions -Encoding UTF8
 }
 
 function New-HsResultZip {

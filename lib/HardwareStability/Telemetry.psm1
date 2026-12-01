@@ -247,8 +247,10 @@ function Save-HsTelemetryRows {
     if ($State.ContainsKey("LastAt") -and ($now - [datetime]$State.LastAt).TotalSeconds -lt $IntervalSeconds) { return }
     $State.LastAt = $now
     try {
+        $csvTypeOptions = @{}
+        if ($PSVersionTable.PSVersion.Major -lt 6) { $csvTypeOptions.NoTypeInformation = $true }
         @($Rows | Where-Object { $null -ne $_ -and $_.SensorType -in @("Temperature","Load","Power") }) |
-            Export-Csv -LiteralPath $Path -Append -NoTypeInformation -Encoding UTF8
+            Export-Csv -LiteralPath $Path -Append @csvTypeOptions -Encoding UTF8
     } catch {}
 }
 
